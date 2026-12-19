@@ -8,7 +8,6 @@ import {
   EyeOff,
   MapPin,
   Plane,
-  Sparkles,
   Stamp,
 } from 'lucide-react';
 import istanbulImg from '../assets/images/trip_istanbul_bosphorus_1797526449707.jpg';
@@ -57,8 +56,8 @@ const POSTCARDS = [
 export function LoginPage({ onSuccess }: LoginPageProps) {
   const prefersReduced = useReducedMotion();
 
-  const [email, setEmail] = useState('amel@tripmate.ba');
-  const [password, setPassword] = useState('password123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,18 +87,6 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
     }
   };
 
-  const handleDemoLogin = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const user = await tripMateApi.login('amel@tripmate.ba', 'password123');
-      onSuccess(user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo prijava nije uspjela.');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#102A43] text-[#FFF6E9]">
@@ -361,7 +348,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="amel@tripmate.ba"
+                      placeholder="Unesite email"
                       className="w-full rounded-xl border border-[#102A43]/20 bg-white px-4 py-2.5 text-sm font-medium text-[#102A43] placeholder-[#102A43]/35 transition-colors focus:border-[#0FA3A3] focus:outline-none focus:ring-3 focus:ring-[#0FA3A3]/20 dark:border-[#FFF6E9]/20 dark:bg-[#0B1E30] dark:text-[#FFF6E9] dark:placeholder-[#FFF6E9]/35"
                     />
                   </div>
@@ -380,7 +367,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                         required
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••••"
+                        placeholder="Unesite lozinku"
                         className="w-full rounded-xl border border-[#102A43]/20 bg-white py-2.5 pr-11 pl-4 text-sm font-medium text-[#102A43] placeholder-[#102A43]/35 transition-colors focus:border-[#0FA3A3] focus:outline-none focus:ring-3 focus:ring-[#0FA3A3]/20 dark:border-[#FFF6E9]/20 dark:bg-[#0B1E30] dark:text-[#FFF6E9] dark:placeholder-[#FFF6E9]/35"
                       />
                       <button
@@ -400,15 +387,6 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <button
-                    type="button"
-                    onClick={handleDemoLogin}
-                    disabled={loading}
-                    className="inline-flex items-center gap-1.5 font-bold text-[#0FA3A3] hover:underline underline-offset-4 cursor-pointer"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Demo ulaz (Amel)</span>
-                  </button>
 
                   <Link
                     to="/register"

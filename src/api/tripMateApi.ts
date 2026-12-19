@@ -14,24 +14,51 @@ import type {
   User,
 } from '../types/models';
 
-/**
- * TripMate API servisni sloj (localStorage priprema dok se ne poveže pravi backend)
- * ------------------------------------------------------------------
- * Sve metode koriste tačne nazive polja iz modela u dokumentaciji i
- * prate REST rute Express.js backenda:
- *   - Auth:      POST /api/auth/login, POST /api/auth/register
- *   - Profile:   GET /api/users/me, PUT /api/users/me
- *   - Trips:     GET /api/trips, GET /api/trips/:id, POST /api/trips,
- *                POST /api/trips/join, PUT /api/trips/:id, DELETE /api/trips/:id
- *   - Expenses:  GET/POST /api/trips/:tripId/expenses, PUT/DELETE /api/expenses/:id
- *   - Itinerary: GET/POST /api/trips/:tripId/itinerary, PUT/DELETE /api/itinerary/:id
- *   - Packing:   GET/POST /api/trips/:tripId/packing, PUT/DELETE /api/packing/:id
- */
+
+const SESSION_STORAGE_KEY = 'tripmate_auth_user_v1';
+const TOKEN_STORAGE_KEY = 'tripmate_auth_token_v1';
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+
+interface AuthResponse {
+  message: string;
+  user: User;
+  token: string;
+}
+
+async function request<T>(endpoint: string, method = 'GET', body?: object): Promise<T> {
+  const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+  const response = await fetch(API_BASE_URL + endpoint, {
+    method,
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  if (response.status === 204) return undefined as T;
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || data.error || 'Došlo je do greške.');
+  return data as T;
+}
+
+async function authRequest(endpoint: string, payload: object): Promise<User> {
+  const data = await request<AuthResponse>(endpoint, 'POST', payload);
+  localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(data.user));
+  localStorage.setItem(TOKEN_STORAGE_KEY, data.token);
+  return data.user;
+}
+
+type TripInput = Pick<Trip, 'title' | 'destination' | 'start_date' | 'end_date' | 'planned_budget'> &
+  Partial<Pick<Trip, 'cover_image' | 'cover_author' | 'cover_license' | 'cover_source_url'>>;
+
+interface AuthResponse {
+  message: string;
+  user: User;
+  token: string;
+}
 
 const DB_STORAGE_KEY = 'tripmate_db_v1';
-const SESSION_STORAGE_KEY = 'tripmate_auth_user_v1';
 const LEGACY_DEMO_KEYS = ['tripmate_demo_db_v2', 'tripmate_auth_user_v2'];
-
 interface SettlementRecord {
   id: number;
   trip_id: number;
@@ -221,71 +248,61 @@ export const tripMateApi = {
   // ---------------------------------------------------------------
   // AUTH CONTROLLER (POST /api/auth/login & /api/auth/register)
   // ---------------------------------------------------------------
-  getSessionUser(): User | null {
-    try {
-      const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as User;
-      const db = loadDatabase();
-      const fresh = db.users.find((u) => u.id === parsed.id);
-      if (!fresh) {
-        this.logout();
-        return null;
-      }
-      return sanitizeUser(fresh);
-    } catch {
-      return null;
+
+  async getProfile(): Promise<User> {
+
+    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+
+    if (!token) {
+      throw new Error('Morate se ponovo prijaviti.');
     }
+
+    const response = await fetch(`${API_BASE_URL}/profile/me`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.message || 'Dohvat profila nije uspio.');
+    }
+
+    localStorage.setItem(
+        SESSION_STORAGE_KEY,
+        JSON.stringify(data)
+    );
+
+    return data as User;
   },
 
+
   logout(): void {
-    try {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
-      const db = loadDatabase();
-      const hasDemoUser = db.users.some((u) => u.id === -1);
-      const hasDemoTrips = db.tripMembers.some((tm) => tm.user_id === -1);
-      if (hasDemoUser && !hasDemoTrips) {
-        db.users = db.users.filter((u) => u.id !== -1);
-        saveDatabase(db);
-      }
-    } catch {
-      // Ignoriši grešku
-    }
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
   },
 
   // REST ruta: POST /api/auth/login
   async login(email: string, password: string): Promise<User> {
-    await new Promise((r) => setTimeout(r, 280));
-    const normalizedEmail = email.trim().toLowerCase();
-    const db = loadDatabase();
-    let found = db.users.find(
-      (u) => u.email.toLowerCase() === normalizedEmail && u.password === password,
-    );
+    return authRequest('/auth/login', {
+      email,
+      password,
+    });
+  },
+  getSessionUser(): User | null {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
 
-    if (!found && normalizedEmail === 'amel@tripmate.ba' && password === 'password123') {
-      found = db.users.find((u) => u.id === -1);
-      if (!found) {
-        found = {
-          id: -1,
-          first_name: 'Demo',
-          last_name: 'Putnik',
-          email: 'demo@tripmate.app',
-          password: 'password123',
-          avatar_color: '#0FA3A3',
-          cover_image: '',
-          created_at: '',
-        };
-        db.users.push(found);
-        saveDatabase(db);
-      }
+    if (!raw) {
+      return null;
     }
 
-    if (!found) {
-      throw new Error('Pogrešan email ili lozinka.');
+    try {
+      return JSON.parse(raw) as User;
+    } catch {
+      return null;
     }
-    const clean = sanitizeUser(found);
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(clean));
-    return clean;
   },
 
   // REST ruta: POST /api/auth/register
@@ -295,79 +312,56 @@ export const tripMateApi = {
     email: string;
     password: string;
   }): Promise<User> {
-    await new Promise((r) => setTimeout(r, 320));
-    const db = loadDatabase();
-    const normalizedEmail = payload.email.trim().toLowerCase();
-    if (db.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
-      throw new Error('Korisnik s ovom email adresom već postoji.');
-    }
-    if (payload.password.length < 6) {
-      throw new Error('Lozinka mora imati najmanje 6 karaktera.');
-    }
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const newUser: User & { password: string } = {
-      id: Date.now(),
-      first_name: payload.first_name.trim(),
-      last_name: payload.last_name.trim(),
-      email: normalizedEmail,
-      password: payload.password,
-      avatar_color: AVATAR_COLORS[db.users.length % AVATAR_COLORS.length],
-      created_at: todayIso,
-    };
-    db.users.push(newUser);
-    saveDatabase(db);
-    const clean = sanitizeUser(newUser);
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(clean));
-    return clean;
+    return authRequest('/auth/register', payload);
   },
 
   // ---------------------------------------------------------------
   // PROFILE CONTROLLER (GET/PUT /api/users/me)
   // ---------------------------------------------------------------
+
   async updateProfile(
-    userId: number,
-    payload: {
-      first_name: string;
-      last_name: string;
-      email: string;
-      avatar_color?: string;
-      avatar_url?: string;
-      cover_image?: string;
-    },
+      userId: number,
+      payload: {
+        first_name: string;
+        last_name: string;
+        email: string;
+        avatar_color?: string;
+        avatar_url?: string;
+        cover_image?: string;
+      },
   ): Promise<User> {
-    const db = loadDatabase();
-    const normalizedEmail = payload.email.trim().toLowerCase();
-    const emailTaken = db.users.some(
-      (u) => u.id !== userId && u.email.toLowerCase() === normalizedEmail,
-    );
-    if (emailTaken) {
-      throw new Error('Ovaj email već koristi drugi korisnik.');
+    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+
+    if (!token) {
+      throw new Error('Morate se ponovo prijaviti.');
     }
 
-    let updatedUser: (User & { password: string }) | undefined;
-    db.users = db.users.map((u) => {
-      if (u.id !== userId) return u;
-      updatedUser = {
-        ...u,
-        first_name: payload.first_name.trim(),
-        last_name: payload.last_name.trim(),
-        email: normalizedEmail,
-        avatar_color: payload.avatar_color ?? u.avatar_color,
-        avatar_url: payload.avatar_url !== undefined ? payload.avatar_url : u.avatar_url,
-        cover_image: payload.cover_image !== undefined ? payload.cover_image : u.cover_image,
-      };
-      return updatedUser;
+    const response = await fetch(`${API_BASE_URL}/profile/me`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
     });
 
-    if (!updatedUser) {
-      throw new Error('Korisnički profil nije pronađen.');
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.message || 'Spremanje profila nije uspjelo.');
     }
 
-    saveDatabase(db);
-    const clean = sanitizeUser(updatedUser);
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(clean));
-    return clean;
+    const updatedUser = data.user as User;
+
+    localStorage.setItem(
+        SESSION_STORAGE_KEY,
+        JSON.stringify(updatedUser)
+    );
+
+    return updatedUser;
   },
+
+
 
   async changePassword(
     userId: number,
@@ -412,179 +406,44 @@ export const tripMateApi = {
   // ---------------------------------------------------------------
   // TRIP CONTROLLER (GET, POST, PUT, DELETE /api/trips)
   // ---------------------------------------------------------------
-  async getMyTrips(userId: number): Promise<TripSummary[]> {
-    const db = loadDatabase();
-    const memberTripIds = db.tripMembers
-      .filter((tm) => tm.user_id === userId)
-      .map((tm) => tm.trip_id);
 
-    return db.trips
-      .filter((t) => memberTripIds.includes(t.id))
-      .map((trip) => {
-        const members = getMembersForTrip(db, trip.id);
-        const tripExpenses = db.expenses.filter((e) => e.trip_id === trip.id);
-        const tripPacking = db.packing.filter((p) => p.trip_id === trip.id);
-        return {
-          ...trip,
-          members,
-          total_spent: tripExpenses.reduce((sum, e) => sum + e.amount, 0),
-          packing_ready: tripPacking.filter((p) => p.status === 'Spremno').length,
-          packing_total: tripPacking.length,
-        };
-      });
+  async getMyTrips(_userId: number): Promise<TripSummary[]> {
+    const trips = await request<TripSummary[]>('/trips');
+    const packing = loadDatabase().packing;
+    return trips.map(trip => {
+      const tasks = packing.filter(task => task.trip_id === trip.id);
+      return { ...trip, packing_total: tasks.length,
+        packing_ready: tasks.filter(task => task.status === 'Spremno').length };
+    });
   },
 
   async getTripDashboard(tripId: number, currentUserId: number): Promise<TripDashboardData> {
+    const trip = await request<Trip>(`/trips/${tripId}`);
     const db = loadDatabase();
-    const rawTrip = db.trips.find((t) => t.id === tripId);
-    if (!rawTrip) {
-      throw new Error('Putovanje nije pronađeno.');
-    }
-
-    const members = getMembersForTrip(db, tripId);
-    const expenses = db.expenses
-      .filter((e) => e.trip_id === tripId)
+    const expenses = db.expenses.filter(e => e.trip_id === tripId)
       .sort((a, b) => b.expense_date.localeCompare(a.expense_date));
-    const itinerary = db.itinerary
-      .filter((i) => i.trip_id === tripId)
+    const itinerary = db.itinerary.filter(i => i.trip_id === tripId)
       .sort((a, b) => a.day_number - b.day_number || a.activity_time.localeCompare(b.activity_time));
-    const packing = db.packing.filter((p) => p.trip_id === tripId);
-    const settlements = db.settlements.filter((s) => s.trip_id === tripId);
-
-    const totalSpent = expenses.reduce((sum, e) => sum + e.amount, 0);
-    const { debts, userBalance } = computeDebtsAndBalance(
-      members,
-      expenses,
-      settlements,
-      currentUserId,
-    );
-
-    return {
-      trip: { ...rawTrip, members },
-      expenses,
-      itinerary,
-      packing,
-      debts,
-      userBalance,
-      totalSpent,
-    };
+    const packing = db.packing.filter(p => p.trip_id === tripId);
+    const settlements = db.settlements.filter(s => s.trip_id === tripId);
+    const { debts, userBalance } = computeDebtsAndBalance(trip.members, expenses, settlements, currentUserId);
+    return { trip, expenses, itinerary, packing, debts, userBalance,
+      totalSpent: expenses.reduce((sum, e) => sum + e.amount, 0) };
   },
 
-  async createTrip(
-    userId: number,
-    payload: {
-      title: string;
-      destination: string;
-      start_date: string;
-      end_date: string;
-      planned_budget: number;
-      cover_image?: string;
-      cover_author?: string;
-      cover_license?: string;
-      cover_source_url?: string;
-    },
-  ): Promise<TripSummary> {
-    const db = loadDatabase();
-    const id = Date.now();
-    const newTrip: Omit<Trip, 'members'> = {
-      id,
-      title: payload.title.trim(),
-      destination: payload.destination.trim(),
-      start_date: payload.start_date,
-      end_date: payload.end_date,
-      planned_budget: Number(payload.planned_budget) || 0,
-      invite_code: generateInviteCode(payload.title),
-      created_by: userId,
-      cover_image: payload.cover_image || '',
-      cover_author: payload.cover_author || '',
-      cover_license: payload.cover_license || '',
-      cover_source_url: payload.cover_source_url || '',
-    };
-    db.trips.unshift(newTrip);
-    db.tripMembers.push({ trip_id: id, user_id: userId });
-    saveDatabase(db);
-    return {
-      ...newTrip,
-      members: getMembersForTrip(db, id),
-      total_spent: 0,
-      packing_ready: 0,
-      packing_total: 0,
-    };
+  async createTrip(_userId: number, payload: TripInput): Promise<TripSummary> {
+    return request('/trips', 'POST', payload);
   },
-
-  async joinTripByCode(userId: number, inviteCode: string): Promise<Trip> {
-    const db = loadDatabase();
-    const normalized = inviteCode.trim().toUpperCase();
-    const foundTrip = db.trips.find((t) => t.invite_code.toUpperCase() === normalized);
-    if (!foundTrip) {
-      throw new Error('Pozivni kod nije validan. Provjerite kod i pokušajte ponovo.');
-    }
-    const alreadyMember = db.tripMembers.some(
-      (tm) => tm.trip_id === foundTrip.id && tm.user_id === userId,
-    );
-    if (alreadyMember) {
-      throw new Error(`Već ste član putovanja "${foundTrip.title}".`);
-    }
-    db.tripMembers.push({ trip_id: foundTrip.id, user_id: userId });
-    saveDatabase(db);
-    return {
-      ...foundTrip,
-      members: getMembersForTrip(db, foundTrip.id),
-    };
+  async joinTripByCode(_userId: number, inviteCode: string): Promise<Trip> {
+    return request('/trips/join', 'POST', { invite_code: inviteCode });
   },
-
-  async updateTrip(
-    tripId: number,
-    payload: {
-      title: string;
-      destination: string;
-      start_date: string;
-      end_date: string;
-      planned_budget: number;
-      cover_image?: string;
-      cover_author?: string;
-      cover_license?: string;
-      cover_source_url?: string;
-    },
-  ): Promise<void> {
-    const db = loadDatabase();
-    db.trips = db.trips.map((t) =>
-      t.id === tripId
-        ? {
-            ...t,
-            title: payload.title.trim(),
-            destination: payload.destination.trim(),
-            start_date: payload.start_date,
-            end_date: payload.end_date,
-            planned_budget: Number(payload.planned_budget) || 0,
-            cover_image: payload.cover_image !== undefined ? payload.cover_image : t.cover_image,
-            cover_author: payload.cover_author !== undefined ? payload.cover_author : t.cover_author,
-            cover_license:
-              payload.cover_license !== undefined ? payload.cover_license : t.cover_license,
-            cover_source_url:
-              payload.cover_source_url !== undefined
-                ? payload.cover_source_url
-                : t.cover_source_url,
-          }
-        : t,
-    );
-    saveDatabase(db);
+  async updateTrip(tripId: number, payload: TripInput): Promise<void> {
+    await request(`/trips/${tripId}`, 'PUT', payload);
   },
-
   async deleteTrip(tripId: number): Promise<void> {
-    const db = loadDatabase();
-    db.trips = db.trips.filter((t) => t.id !== tripId);
-    db.tripMembers = db.tripMembers.filter((tm) => tm.trip_id !== tripId);
-    db.expenses = db.expenses.filter((e) => e.trip_id !== tripId);
-    db.itinerary = db.itinerary.filter((i) => i.trip_id !== tripId);
-    db.packing = db.packing.filter((p) => p.trip_id !== tripId);
-    db.settlements = db.settlements.filter((s) => s.trip_id !== tripId);
-    saveDatabase(db);
+    await request(`/trips/${tripId}`, 'DELETE');
   },
 
-  // ---------------------------------------------------------------
-  // EXPENSE CONTROLLER (GET, POST, PUT, DELETE /api/expenses)
-  // ---------------------------------------------------------------
   async addExpense(
     tripId: number,
     payload: {

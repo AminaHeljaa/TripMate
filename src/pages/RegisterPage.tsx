@@ -177,7 +177,7 @@ export function RegisterPage({ onSuccess }: RegisterPageProps) {
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="ime@tripmate.ba"
+                    placeholder="Unesite email"
                     className="w-full rounded-xl border border-[#102A43]/18 bg-white px-4 py-2.5 text-sm text-[#102A43] placeholder-[#102A43]/35 transition-colors focus:border-[#0FA3A3] focus:outline-none focus:ring-3 focus:ring-[#0FA3A3]/20 dark:border-[#FFF6E9]/18 dark:bg-[#0B1E30] dark:text-[#FFF6E9] dark:placeholder-[#FFF6E9]/35"
                   />
                 </div>
@@ -197,7 +197,7 @@ export function RegisterPage({ onSuccess }: RegisterPageProps) {
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Najmanje 6 karaktera"
+                      placeholder="Unesite lozinku"
                       className="w-full rounded-xl border border-[#102A43]/18 bg-white py-2.5 pr-11 pl-4 text-sm text-[#102A43] placeholder-[#102A43]/35 transition-colors focus:border-[#0FA3A3] focus:outline-none focus:ring-3 focus:ring-[#0FA3A3]/20 dark:border-[#FFF6E9]/18 dark:bg-[#0B1E30] dark:text-[#FFF6E9] dark:placeholder-[#FFF6E9]/35"
                     />
                     <button

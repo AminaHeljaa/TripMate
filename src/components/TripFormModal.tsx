@@ -194,8 +194,8 @@ export function TripFormModal({
       return;
     }
     const parsedBudget = Number(budget);
-    if (!Number.isFinite(parsedBudget) || parsedBudget <= 0) {
-      setError('Planirani budžet mora biti veći od 0 KM.');
+    if (!budget.trim() || !Number.isFinite(parsedBudget) || parsedBudget < 0) {
+      setError('Unesite planirani budžet od 0 KM ili više.');
       return;
     }
 
@@ -397,8 +397,8 @@ export function TripFormModal({
                     <input
                       id="trip-budget"
                       type="number"
-                      min="1"
-                      step="10"
+                      min="0"
+                      step="0.01"
                       value={budget}
                       onChange={(e) => setBudget(e.target.value)}
                       placeholder="1500"
@@ -594,7 +594,7 @@ export function TripFormModal({
                   </button>
                   <button
                     type="submit"
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || uploadingPhoto}
                     className="bg-sun-coral-gradient cursor-pointer rounded-xl px-5 py-2.5 text-sm font-extrabold text-[#102A43] shadow-[0_12px_26px_-6px_rgba(255,107,87,0.6)] transition-transform duration-200 hover:-translate-y-0.5 disabled:opacity-60"
                   >
                     {isSubmitting
