@@ -51,43 +51,23 @@ async function authRequest(endpoint: string, payload: object): Promise<User> {
 type TripInput = Pick<Trip, 'title' | 'destination' | 'start_date' | 'end_date' | 'planned_budget'> &
   Partial<Pick<Trip, 'cover_image' | 'cover_author' | 'cover_license' | 'cover_source_url'>>;
 
-interface AuthResponse {
-  message: string;
-  user: User;
-  token: string;
-}
-
 const DB_STORAGE_KEY = 'tripmate_db_v1';
 const LEGACY_DEMO_KEYS = ['tripmate_demo_db_v2', 'tripmate_auth_user_v2'];
-interface SettlementRecord {
-  id: number;
-  trip_id: number;
-  from_user_id: number;
-  to_user_id: number;
-  amount: number;
-}
-
 interface MockDatabase {
   users: (User & { password: string })[];
   trips: Omit<Trip, 'members'>[];
   tripMembers: { trip_id: number; user_id: number }[];
-  expenses: TripExpense[];
   itinerary: ItineraryItem[];
   packing: PackingTask[];
-  settlements: SettlementRecord[];
 }
-
-const AVATAR_COLORS = ['#12C9B7', '#FF4D8D', '#FF9F43', '#6C4CF1', '#141136'];
 
 function createInitialDatabase(): MockDatabase {
   return {
     users: [],
     trips: [],
     tripMembers: [],
-    expenses: [],
     itinerary: [],
     packing: [],
-    settlements: [],
   };
 }
 
@@ -112,10 +92,8 @@ function loadDatabase(): MockDatabase {
         return {
           ...parsed,
           tripMembers: Array.isArray(parsed.tripMembers) ? parsed.tripMembers : [],
-          expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
           itinerary: Array.isArray(parsed.itinerary) ? parsed.itinerary : [],
           packing: Array.isArray(parsed.packing) ? parsed.packing : [],
-          settlements: Array.isArray(parsed.settlements) ? parsed.settlements : [],
         };
       }
     }
@@ -133,115 +111,6 @@ function saveDatabase(db: MockDatabase): void {
   } catch {
     // Ignoriši grešku kvote u pretraživaču
   }
-}
-
-function sanitizeUser(user: User & { password?: string }): User {
-  return {
-    id: user.id,
-    first_name: user.first_name,
-    last_name: user.last_name,
-    email: user.email,
-    avatar_color: user.avatar_color,
-    avatar_url: user.avatar_url,
-    cover_image: user.cover_image,
-    created_at: user.created_at || '',
-  };
-}
-
-function getMembersForTrip(db: MockDatabase, tripId: number): User[] {
-  const memberIds = db.tripMembers
-    .filter((tm) => tm.trip_id === tripId)
-    .map((tm) => tm.user_id);
-
-  return db.users
-    .filter((u) => memberIds.includes(u.id))
-    .map(sanitizeUser);
-}
-
-/**
- * Automatski izračunava podjelu neporavnatih troškova na sve članove putovanja
- * i minimizira broj transfera ("Ko kome duguje").
- */
-function computeDebtsAndBalance(
-  members: User[],
-  expenses: TripExpense[],
-  settlements: SettlementRecord[],
-  currentUserId: number,
-): { debts: DebtTransfer[]; userBalance: number } {
-  if (members.length === 0) {
-    return { debts: [], userBalance: 0 };
-  }
-
-  const unsettled = expenses.filter((e) => !e.is_settled);
-  const totalUnsettled = unsettled.reduce((sum, e) => sum + e.amount, 0);
-  const sharePerPerson = totalUnsettled / members.length;
-
-  const balances = new Map<number, number>();
-  for (const m of members) {
-    balances.set(m.id, -sharePerPerson);
-  }
-
-  for (const exp of unsettled) {
-    balances.set(exp.paid_by_user_id, (balances.get(exp.paid_by_user_id) ?? 0) + exp.amount);
-  }
-
-  for (const s of settlements) {
-    if (balances.has(s.from_user_id) && balances.has(s.to_user_id)) {
-      balances.set(s.from_user_id, (balances.get(s.from_user_id) ?? 0) + s.amount);
-      balances.set(s.to_user_id, (balances.get(s.to_user_id) ?? 0) - s.amount);
-    }
-  }
-
-  const userBalance = Number((balances.get(currentUserId) ?? 0).toFixed(2));
-
-  const debtors: { user: User; amount: number }[] = [];
-  const creditors: { user: User; amount: number }[] = [];
-
-  for (const m of members) {
-    const net = Number((balances.get(m.id) ?? 0).toFixed(2));
-    if (net < -0.05) {
-      debtors.push({ user: m, amount: Math.abs(net) });
-    } else if (net > 0.05) {
-      creditors.push({ user: m, amount: net });
-    }
-  }
-
-  debtors.sort((a, b) => b.amount - a.amount);
-  creditors.sort((a, b) => b.amount - a.amount);
-
-  const debts: DebtTransfer[] = [];
-  let i = 0;
-  let j = 0;
-
-  while (i < debtors.length && j < creditors.length) {
-    const transferAmount = Math.min(debtors[i].amount, creditors[j].amount);
-    if (transferAmount >= 0.05) {
-      debts.push({
-        id: `${debtors[i].user.id}->${creditors[j].user.id}`,
-        fromUser: debtors[i].user,
-        toUser: creditors[j].user,
-        amount: Number(transferAmount.toFixed(2)),
-      });
-    }
-
-    debtors[i].amount = Number((debtors[i].amount - transferAmount).toFixed(2));
-    creditors[j].amount = Number((creditors[j].amount - transferAmount).toFixed(2));
-
-    if (debtors[i].amount < 0.05) i++;
-    if (creditors[j].amount < 0.05) j++;
-  }
-
-  return { debts, userBalance };
-}
-
-function generateInviteCode(title: string): string {
-  const prefix =
-    title
-      .replace(/[^a-zA-Z]/g, '')
-      .slice(0, 3)
-      .toUpperCase() || 'TRP';
-  const num = Math.floor(1000 + Math.random() * 9000);
-  return `${prefix}-${num}`;
 }
 
 export const tripMateApi = {
@@ -386,12 +255,11 @@ export const tripMateApi = {
 
   async getProfileStats(userId: number): Promise<ProfileStats> {
     const trips = await this.getMyTrips(userId);
-    const db = loadDatabase();
-    const tripIds = new Set(trips.map((t) => t.id));
     const uniqueDestinations = new Set(trips.map((t) => t.destination.trim().toLowerCase()));
-    const totalPaidByUser = db.expenses
-      .filter((e) => tripIds.has(e.trip_id) && e.paid_by_user_id === userId)
-      .reduce((sum, e) => sum + e.amount, 0);
+    const expenseResults = await Promise.all(trips.map((trip) => this.getExpenses(trip.id)));
+    const totalPaidByUser = expenseResults.flatMap(result => result.expenses)
+      .filter(expense => expense.paid_by_user_id === userId)
+      .reduce((sum, expense) => sum + expense.amount, 0);
     const totalTripSpending = trips.reduce((sum, t) => sum + t.total_spent, 0);
 
     return {
@@ -418,16 +286,22 @@ export const tripMateApi = {
   },
 
   async getTripDashboard(tripId: number, currentUserId: number): Promise<TripDashboardData> {
-    const trip = await request<Trip>(`/trips/${tripId}`);
+    const [trip, expenseData] = await Promise.all([
+      request<Trip>(`/trips/${tripId}`),
+      this.getExpenses(tripId),
+    ]);
     const db = loadDatabase();
-    const expenses = db.expenses.filter(e => e.trip_id === tripId)
-      .sort((a, b) => b.expense_date.localeCompare(a.expense_date));
+    const expenses = expenseData.expenses;
+    const debts = expenseData.debts;
     const itinerary = db.itinerary.filter(i => i.trip_id === tripId)
       .sort((a, b) => a.day_number - b.day_number || a.activity_time.localeCompare(b.activity_time));
     const packing = db.packing.filter(p => p.trip_id === tripId);
-    const settlements = db.settlements.filter(s => s.trip_id === tripId);
-    const { debts, userBalance } = computeDebtsAndBalance(trip.members, expenses, settlements, currentUserId);
-    return { trip, expenses, itinerary, packing, debts, userBalance,
+    const userBalance = Number(debts.reduce((balance, debt) => {
+      if (debt.toUser.id === currentUserId) return balance + debt.amount;
+      if (debt.fromUser.id === currentUserId) return balance - debt.amount;
+      return balance;
+    }, 0).toFixed(2));
+    return { trip, expenses, itinerary, packing, debts, userBalance, settlementsPending: expenseData.settlementsPending,
       totalSpent: expenses.reduce((sum, e) => sum + e.amount, 0) };
   },
 
@@ -444,6 +318,13 @@ export const tripMateApi = {
     await request(`/trips/${tripId}`, 'DELETE');
   },
 
+  // Opcionalni serverski filter. Dugovanja se uvijek računaju iz svih kategorija.
+  async getExpenses(tripId: number, category?: ExpenseCategory): Promise<{
+    expenses: TripExpense[]; debts: DebtTransfer[]; settlementsPending: boolean;
+  }> {
+    return request(`/trips/${tripId}/expenses${category ? `?category=${encodeURIComponent(category)}` : ''}`);
+  },
+
   async addExpense(
     tripId: number,
     payload: {
@@ -454,35 +335,18 @@ export const tripMateApi = {
       paid_by_user_id: number;
     },
   ): Promise<TripExpense> {
-    const db = loadDatabase();
-    const newExpense: TripExpense = {
-      id: Date.now(),
-      trip_id: tripId,
-      title: payload.title.trim(),
-      amount: Number(payload.amount),
-      category: payload.category,
-      expense_date: payload.expense_date,
-      paid_by_user_id: Number(payload.paid_by_user_id),
-      is_settled: false,
-    };
-    db.expenses.push(newExpense);
-    saveDatabase(db);
-    return newExpense;
+    return request<TripExpense>(`/trips/${tripId}/expenses`, 'POST', payload);
   },
 
   async updateExpense(
     expenseId: number,
     payload: Partial<Omit<TripExpense, 'id' | 'trip_id'>>,
   ): Promise<void> {
-    const db = loadDatabase();
-    db.expenses = db.expenses.map((e) => (e.id === expenseId ? { ...e, ...payload } : e));
-    saveDatabase(db);
+    await request(`/expenses/${expenseId}`, 'PUT', payload);
   },
 
   async deleteExpense(expenseId: number): Promise<void> {
-    const db = loadDatabase();
-    db.expenses = db.expenses.filter((e) => e.id !== expenseId);
-    saveDatabase(db);
+    await request(`/expenses/${expenseId}`, 'DELETE');
   },
 
   async settleDebtTransfer(
@@ -490,31 +354,13 @@ export const tripMateApi = {
     fromUserId: number,
     toUserId: number,
     amount: number,
-    currentUserId: number,
+    _currentUserId: number,
   ): Promise<{ allSettled: boolean }> {
-    const db = loadDatabase();
-    db.settlements.push({
-      id: Date.now(),
-      trip_id: tripId,
+    return request<{ allSettled: boolean }>(`/trips/${tripId}/settlements`, 'PUT', {
       from_user_id: fromUserId,
       to_user_id: toUserId,
       amount,
     });
-
-    const members = getMembersForTrip(db, tripId);
-    const tripExpenses = db.expenses.filter((e) => e.trip_id === tripId);
-    const tripSettlements = db.settlements.filter((s) => s.trip_id === tripId);
-    const { debts } = computeDebtsAndBalance(members, tripExpenses, tripSettlements, currentUserId);
-
-    const allSettled = debts.length === 0;
-    if (allSettled) {
-      db.expenses = db.expenses.map((e) =>
-        e.trip_id === tripId ? { ...e, is_settled: true } : e,
-      );
-      db.settlements = db.settlements.filter((s) => s.trip_id !== tripId);
-    }
-    saveDatabase(db);
-    return { allSettled };
   },
 
   // ---------------------------------------------------------------

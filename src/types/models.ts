@@ -83,6 +83,7 @@ export interface TripDashboardData {
   itinerary: ItineraryItem[];
   packing: PackingTask[];
   debts: DebtTransfer[];
+  settlementsPending: boolean;
   userBalance: number;
   totalSpent: number;
 }
