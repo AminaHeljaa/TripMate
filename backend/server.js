@@ -4,6 +4,7 @@ import { tripRoutes } from './routes/tripRoutes.js';
 import { authRoutes } from './routes/authRoutes.js';
 import cors from 'cors';
 import { profileRoutes } from './routes/profileRoutes.js';
+import { expenseRoutes } from './routes/expenseRoutes.js';
 
 const app = express();
 
@@ -12,6 +13,7 @@ app.use(express.json({ limit: '10mb' }));
 app.use('/api/auth', authRoutes);
 app.use('/api/trips', tripRoutes);
 app.use('/api/profile', profileRoutes);
+app.use('/api', expenseRoutes);
 
 // Provjera da Express može dohvatiti lokalnu MySQL bazu.
 app.get('/api/health', async (_req, res) => {

@@ -418,15 +418,21 @@ export const tripMateApi = {
   },
 
   async getTripDashboard(tripId: number, currentUserId: number): Promise<TripDashboardData> {
-    const trip = await request<Trip>(`/trips/${tripId}`);
+    const [trip, expenseData] = await Promise.all([
+      request<Trip>(`/trips/${tripId}`),
+      request<{ expenses: TripExpense[]; debts: DebtTransfer[] }>(`/trips/${tripId}/expenses`),
+    ]);
     const db = loadDatabase();
-    const expenses = db.expenses.filter(e => e.trip_id === tripId)
-      .sort((a, b) => b.expense_date.localeCompare(a.expense_date));
+    const expenses = expenseData.expenses;
+    const debts = expenseData.debts;
     const itinerary = db.itinerary.filter(i => i.trip_id === tripId)
       .sort((a, b) => a.day_number - b.day_number || a.activity_time.localeCompare(b.activity_time));
     const packing = db.packing.filter(p => p.trip_id === tripId);
-    const settlements = db.settlements.filter(s => s.trip_id === tripId);
-    const { debts, userBalance } = computeDebtsAndBalance(trip.members, expenses, settlements, currentUserId);
+    const userBalance = Number(debts.reduce((balance, debt) => {
+      if (debt.toUser.id === currentUserId) return balance + debt.amount;
+      if (debt.fromUser.id === currentUserId) return balance - debt.amount;
+      return balance;
+    }, 0).toFixed(2));
     return { trip, expenses, itinerary, packing, debts, userBalance,
       totalSpent: expenses.reduce((sum, e) => sum + e.amount, 0) };
   },
@@ -454,35 +460,18 @@ export const tripMateApi = {
       paid_by_user_id: number;
     },
   ): Promise<TripExpense> {
-    const db = loadDatabase();
-    const newExpense: TripExpense = {
-      id: Date.now(),
-      trip_id: tripId,
-      title: payload.title.trim(),
-      amount: Number(payload.amount),
-      category: payload.category,
-      expense_date: payload.expense_date,
-      paid_by_user_id: Number(payload.paid_by_user_id),
-      is_settled: false,
-    };
-    db.expenses.push(newExpense);
-    saveDatabase(db);
-    return newExpense;
+    return request<TripExpense>(`/trips/${tripId}/expenses`, 'POST', payload);
   },
 
   async updateExpense(
     expenseId: number,
     payload: Partial<Omit<TripExpense, 'id' | 'trip_id'>>,
   ): Promise<void> {
-    const db = loadDatabase();
-    db.expenses = db.expenses.map((e) => (e.id === expenseId ? { ...e, ...payload } : e));
-    saveDatabase(db);
+    await request(`/expenses/${expenseId}`, 'PUT', payload);
   },
 
   async deleteExpense(expenseId: number): Promise<void> {
-    const db = loadDatabase();
-    db.expenses = db.expenses.filter((e) => e.id !== expenseId);
-    saveDatabase(db);
+    await request(`/expenses/${expenseId}`, 'DELETE');
   },
 
   async settleDebtTransfer(
@@ -490,31 +479,13 @@ export const tripMateApi = {
     fromUserId: number,
     toUserId: number,
     amount: number,
-    currentUserId: number,
+    _currentUserId: number,
   ): Promise<{ allSettled: boolean }> {
-    const db = loadDatabase();
-    db.settlements.push({
-      id: Date.now(),
-      trip_id: tripId,
+    return request<{ allSettled: boolean }>(`/trips/${tripId}/settlements`, 'PUT', {
       from_user_id: fromUserId,
       to_user_id: toUserId,
       amount,
     });
-
-    const members = getMembersForTrip(db, tripId);
-    const tripExpenses = db.expenses.filter((e) => e.trip_id === tripId);
-    const tripSettlements = db.settlements.filter((s) => s.trip_id === tripId);
-    const { debts } = computeDebtsAndBalance(members, tripExpenses, tripSettlements, currentUserId);
-
-    const allSettled = debts.length === 0;
-    if (allSettled) {
-      db.expenses = db.expenses.map((e) =>
-        e.trip_id === tripId ? { ...e, is_settled: true } : e,
-      );
-      db.settlements = db.settlements.filter((s) => s.trip_id !== tripId);
-    }
-    saveDatabase(db);
-    return { allSettled };
   },
 
   // ---------------------------------------------------------------
