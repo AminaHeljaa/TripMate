@@ -254,6 +254,7 @@ export function TripWorkspacePage({ user, onLogout, onNotify }: TripWorkspacePag
                       members={data.trip.members}
                       expenses={data.expenses}
                       debts={data.debts}
+                      settlementsPending={data.settlementsPending}
                       currentUser={user}
                       onRefresh={loadDashboard}
                       onNotify={onNotify}

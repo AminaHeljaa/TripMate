@@ -32,6 +32,7 @@ interface ExpenseSectionProps {
   members: User[];
   expenses: TripExpense[];
   debts: DebtTransfer[];
+  settlementsPending: boolean;
   currentUser: User;
   onRefresh: () => Promise<void>;
   onNotify: (type: ToastMessage['type'], text: string) => void;
@@ -44,6 +45,7 @@ export function ExpenseSection({
   members,
   expenses,
   debts,
+  settlementsPending,
   currentUser,
   onRefresh,
   onNotify,
@@ -133,8 +135,8 @@ export function ExpenseSection({
       return;
     }
     const parsedAmount = Number(amount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setFormError('Iznos mora biti veći od 0 KM.');
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 9999999999.99 || Math.abs(parsedAmount - Math.round(parsedAmount * 100) / 100) > 0.000001) {
+      setFormError('Unesite pozitivan iznos sa najviše dvije decimale.');
       return;
     }
     if (!expenseDate) {
@@ -165,14 +167,17 @@ export function ExpenseSection({
       }
       setIsModalOpen(false);
       await onRefresh();
-    } catch {
-      setFormError('Spremanje troška nije uspjelo.');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Spremanje troška nije uspjelo.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleToggleSettled = async (exp: TripExpense) => {
+    if (!window.confirm(exp.is_settled
+      ? 'Vratiti ovaj trošak u aktivni obračun? Dugovanja će biti ponovo izračunata.'
+      : 'Potvrđujete li da su svi udjeli za ovaj trošak poravnati?')) return;
     try {
       await tripMateApi.updateExpense(exp.id, { is_settled: !exp.is_settled });
       if (!exp.is_settled) {
@@ -182,8 +187,8 @@ export function ExpenseSection({
         onNotify('info', `Trošak "${exp.title}" vraćen u aktivnu podjelu.`);
       }
       await onRefresh();
-    } catch {
-      onNotify('error', 'Ažuriranje statusa nije uspjelo.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Ažuriranje statusa nije uspjelo.');
     }
   };
 
@@ -195,14 +200,15 @@ export function ExpenseSection({
       onNotify('info', `Trošak "${deletingExpense.title}" je obrisan.`);
       setDeletingExpense(null);
       await onRefresh();
-    } catch {
-      onNotify('error', 'Brisanje troška nije uspjelo.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Brisanje troška nije uspjelo.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleSettleTransfer = async (debt: DebtTransfer) => {
+    if (!window.confirm(`Potvrđuješ li da je ${debt.fromUser.first_name} stvarno uplatio/la ${formatKM(debt.amount)} osobi ${debt.toUser.first_name}?`)) return;
     setSettlingDebtId(debt.id);
     try {
       const { allSettled } = await tripMateApi.settleDebtTransfer(
@@ -220,8 +226,9 @@ export function ExpenseSection({
           : `${debt.fromUser.first_name} je poravnao/la ${formatKM(debt.amount)} prema ${debt.toUser.first_name}.`,
       );
       await onRefresh();
-    } catch {
-      onNotify('error', 'Poravnanje duga nije uspjelo.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Poravnanje duga nije uspjelo.');
+      await onRefresh();
     } finally {
       setSettlingDebtId(null);
     }
@@ -249,6 +256,11 @@ export function ExpenseSection({
             </div>
           </div>
 
+          {settlementsPending && (
+            <p role="status" className="mt-3 rounded-xl bg-[#FF9F43]/15 p-3 text-xs font-semibold dark:text-slate-100">
+              Poravnanje je u toku. Završite preostale uplate prije dodavanja ili izmjene aktivnih troškova.
+            </p>
+          )}
           <div className="mt-5 space-y-3">
             {debts.length === 0 ? (
               <div className="flex items-center gap-3 rounded-2xl border border-[#12C9B7]/35 bg-[#12C9B7]/12 p-4 text-[#0b7e72] dark:text-[#6ef0e3]">
@@ -287,7 +299,7 @@ export function ExpenseSection({
                     <button
                       type="button"
                       onClick={() => handleSettleTransfer(debt)}
-                      disabled={settlingDebtId === debt.id}
+                      disabled={settlingDebtId !== null}
                       className="rounded-xl bg-[#12C9B7] px-3.5 py-2 text-xs font-extrabold text-[#141136] shadow-xs transition-all hover:brightness-105 disabled:opacity-60 cursor-pointer"
                     >
                       {settlingDebtId === debt.id ? 'Obrada...' : 'Poravnaj dug'}
@@ -401,6 +413,7 @@ export function ExpenseSection({
           <button
             type="button"
             onClick={openAddModal}
+            disabled={settlementsPending}
             className="bg-sunset-gradient inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white shadow-[0_10px_22px_-6px_rgba(255,77,141,0.5)] transition-transform hover:-translate-y-0.5 cursor-pointer"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
@@ -534,6 +547,7 @@ export function ExpenseSection({
                       <button
                         type="button"
                         onClick={() => handleToggleSettled(exp)}
+                        disabled={settlementsPending}
                         className={`mt-0.5 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold transition-colors cursor-pointer ${
                           exp.is_settled
                             ? 'bg-[#12C9B7]/18 text-[#0b7e72] dark:text-[#6ef0e3]'
@@ -548,6 +562,7 @@ export function ExpenseSection({
                       <button
                         type="button"
                         onClick={() => openEditModal(exp)}
+                        disabled={settlementsPending && !exp.is_settled}
                         aria-label={`Uredi trošak ${exp.title}`}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#141136]/60 transition-colors hover:bg-[#12C9B7]/15 hover:text-[#0b7e72] dark:text-slate-300 cursor-pointer"
                       >
@@ -556,6 +571,7 @@ export function ExpenseSection({
                       <button
                         type="button"
                         onClick={() => setDeletingExpense(exp)}
+                        disabled={settlementsPending && !exp.is_settled}
                         aria-label={`Obriši trošak ${exp.title}`}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#141136]/60 transition-colors hover:bg-[#FF4D8D]/15 hover:text-[#FF4D8D] dark:text-slate-300 cursor-pointer"
                       >
@@ -630,6 +646,7 @@ export function ExpenseSection({
                   <input
                     id="exp-title"
                     type="text"
+                    maxLength={200}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="npr. Gorivo do Makarske"
@@ -648,7 +665,7 @@ export function ExpenseSection({
                     <input
                       id="exp-amount"
                       type="number"
-                      min="0.1"
+                      min="0.01"
                       step="0.01"
                       value={amount}
                       onChange={(e) => setAmount(e.target.value)}

@@ -1,26 +1,32 @@
 import { expenseModel } from '../models/expenseModel.js';
 
 const CATEGORIES = ['Smještaj', 'Prevoz', 'Hrana', 'Aktivnosti', 'Ostalo'];
-
-function parseId(value) {
+const parseId = value => {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value))) return null;
   const id = Number(value);
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
-}
+  return Number.isInteger(id) && id > 0 && id <= 4294967295 ? id : null;
+};
+const money = value => {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+(\.\d{1,2})?$/.test(value))) return null;
+  const amount = Number(value);
+  const cents = Math.round(amount * 100);
+  return Number.isFinite(amount) && cents > 0 && cents <= 999999999999 &&
+    Math.abs(amount - cents / 100) < 0.000001 ? cents / 100 : null;
+};
+const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  value >= '1000-01-01' && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 
-function validDate(value) {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
-}
-
-function expenseValues(body = {}, partial = false) {
+// POST zahtijeva sva polja; PUT dozvoljava samo odabrana polja.
+function expenseValues(body, partial = false) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
   const values = {};
   if (!partial || body.title !== undefined) {
     if (typeof body.title !== 'string' || body.title.trim().length < 2 || body.title.trim().length > 200) return null;
     values.title = body.title.trim();
   }
   if (!partial || body.amount !== undefined) {
-    const amount = Number(body.amount);
-    if (body.amount == null || !Number.isFinite(amount) || amount <= 0 || amount > 9999999999.99) return null;
+    const amount = money(body.amount);
+    if (amount === null) return null;
     values.amount = amount;
   }
   if (!partial || body.category !== undefined) {
@@ -37,19 +43,17 @@ function expenseValues(body = {}, partial = false) {
     values.paid_by_user_id = payerId;
   }
   if (body.is_settled !== undefined) {
-    if (typeof body.is_settled !== 'boolean') return null;
+    if (!partial || typeof body.is_settled !== 'boolean') return null;
     values.is_settled = body.is_settled;
   }
   return values;
 }
 
-const handle = (fn) => async (req, res) => {
-  try {
-    await fn(req, res);
-  } catch (error) {
+const handle = fn => async (req, res) => {
+  try { await fn(req, res); }
+  catch (error) {
     if (error.status) return res.status(error.status).json({ message: error.message });
-    if (error.code === 'ER_NO_REFERENCED_ROW_2') return res.status(400).json({ message: 'Odabrani član ne pripada ovom putovanju.' });
-    console.error('Expense API error:', error);
+    console.error('Expense API error:', error.code || error.message);
     res.status(500).json({ message: 'Greška pri radu s troškovima.' });
   }
 };
@@ -57,58 +61,34 @@ const handle = (fn) => async (req, res) => {
 export const expenseController = {
   list: handle(async (req, res) => {
     const tripId = parseId(req.params.tripId);
-    if (!tripId) return res.status(400).json({ message: 'Nevažeći ID putovanja.' });
-    if (!await expenseModel.isTripMember(tripId, req.user.id)) return res.status(404).json({ message: 'Putovanje nije pronađeno.' });
-    const result = await expenseModel.getDashboardData(tripId);
     const category = req.query.category;
-    if (category !== undefined) {
-      if (!CATEGORIES.includes(category)) return res.status(400).json({ message: 'Nepoznata kategorija troška.' });
-      result.expenses = result.expenses.filter((expense) => expense.category === category);
+    if (!tripId || (category !== undefined && !CATEGORIES.includes(category))) {
+      return res.status(400).json({ message: 'Nevažeći ID putovanja ili kategorija.' });
     }
-    res.json(result);
+    res.json(await expenseModel.getDashboardData(tripId, req.user.id, category));
   }),
-
   create: handle(async (req, res) => {
-    const tripId = parseId(req.params.tripId);
-    const values = expenseValues(req.body);
-    if (!tripId || !values) return res.status(400).json({ message: 'Provjerite unesene podatke troška.' });
-    if (!await expenseModel.isTripMember(tripId, req.user.id)) return res.status(404).json({ message: 'Putovanje nije pronađeno.' });
-    if (!await expenseModel.isTripMember(tripId, values.paid_by_user_id)) return res.status(400).json({ message: 'Osoba koja je platila mora biti član putovanja.' });
-    res.status(201).json(await expenseModel.create(tripId, values));
+    const tripId = parseId(req.params.tripId), values = expenseValues(req.body);
+    if (!tripId || !values) return res.status(400).json({ message: 'Provjerite naziv, iznos (do 2 decimale), kategoriju, datum i platitelja.' });
+    res.status(201).json(await expenseModel.create(tripId, values, req.user.id));
   }),
-
   update: handle(async (req, res) => {
-    const expenseId = parseId(req.params.id);
-    const values = expenseValues(req.body, true);
-    if (!expenseId || !values || Object.keys(values).length === 0) return res.status(400).json({ message: 'Provjerite podatke za izmjenu troška.' });
-    const existing = await expenseModel.getById(expenseId);
-    if (!existing || !await expenseModel.isTripMember(existing.trip_id, req.user.id)) return res.status(404).json({ message: 'Trošak nije pronađen.' });
-    if (values.paid_by_user_id && !await expenseModel.isTripMember(existing.trip_id, values.paid_by_user_id)) return res.status(400).json({ message: 'Osoba koja je platila mora biti član putovanja.' });
-    res.json(await expenseModel.update(expenseId, values));
+    const id = parseId(req.params.id), values = expenseValues(req.body, true);
+    if (!id || !values || !Object.keys(values).length) return res.status(400).json({ message: 'Provjerite podatke za izmjenu troška.' });
+    res.json(await expenseModel.update(id, values, req.user.id));
   }),
-
   remove: handle(async (req, res) => {
-    const expenseId = parseId(req.params.id);
-    if (!expenseId) return res.status(400).json({ message: 'Nevažeći ID troška.' });
-    const existing = await expenseModel.getById(expenseId);
-    if (!existing || !await expenseModel.isTripMember(existing.trip_id, req.user.id)) return res.status(404).json({ message: 'Trošak nije pronađen.' });
-    await expenseModel.remove(expenseId);
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ message: 'Nevažeći ID troška.' });
+    await expenseModel.remove(id, req.user.id);
     res.status(204).end();
   }),
-
   settle: handle(async (req, res) => {
-    const tripId = parseId(req.params.tripId);
-    const fromId = parseId(req.body?.from_user_id);
-    const toId = parseId(req.body?.to_user_id);
-    const amount = Number(req.body?.amount);
-    if (!tripId || !fromId || !toId || fromId === toId || !Number.isFinite(amount) || amount <= 0) {
+    const tripId = parseId(req.params.tripId), from = parseId(req.body?.from_user_id);
+    const to = parseId(req.body?.to_user_id), amount = money(req.body?.amount);
+    if (!tripId || !from || !to || from === to || amount === null) {
       return res.status(400).json({ message: 'Podaci za poravnanje duga nisu ispravni.' });
     }
-    if (!await expenseModel.isTripMember(tripId, req.user.id) ||
-        !await expenseModel.isTripMember(tripId, fromId) ||
-        !await expenseModel.isTripMember(tripId, toId)) {
-      return res.status(404).json({ message: 'Član ili putovanje nisu pronađeni.' });
-    }
-    res.json(await expenseModel.settleTransfer(tripId, { from_user_id: fromId, to_user_id: toId, amount }, req.user.id));
+    res.json(await expenseModel.settleTransfer(tripId, { from_user_id: from, to_user_id: to, amount }, req.user.id));
   }),
 };
